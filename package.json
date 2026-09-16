@@ -20,6 +20,9 @@
     "test:e2e": "jest --config ./test/jest-e2e.json"
   },
   "dependencies": {
+    "@langchain/anthropic": "^1.5.10",
+    "@langchain/core": "^1.2.11",
+    "@langchain/langgraph": "^1.4.15",
     "@modelcontextprotocol/sdk": "^1.15.1",
     "@nestjs/common": "^11.2.5",
     "@nestjs/config": "^4.0.4",

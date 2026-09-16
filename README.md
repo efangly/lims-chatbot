@@ -23,28 +23,81 @@ This repo is a **separate git repository** and a **separate deployable**
 from `../backend`. It has no build/runtime dependency on the Go repo; the
 two are only related through the shared JWT secret and the MCP contract.
 
-## Current phase: scaffolding only
+## Current phase: chat endpoint + LangGraph graph implemented
 
-This repo currently implements **Phase 3** of the chatbot migration plan
-(see `../backend`'s planning docs / `docs/chatbot-frontend-integration.md`,
-`docs/chatbot-acceptance-checklist.md` for behavioral context). That means:
+This repo now implements **Phase 4** of the chatbot migration plan (see
+`../backend`'s planning docs / `docs/chatbot-frontend-integration.md`,
+`docs/chatbot-acceptance-checklist.md` for behavioral context), on top of
+Phase 3's scaffolding:
 
-- JWT verification (`src/auth/`) — works today, matches the Go backend's
-  claim shape and HS256 signing.
-- An MCP client (`src/mcp/`) — works today against any Streamable HTTP MCP
-  server, but **there is no chat endpoint yet**. There is nothing in this
-  service that calls the MCP client in a real request path yet.
-- Config validation (`src/config/`) — works today.
-- **No `/chat` (or `/ai/chat`) endpoint, no LangGraph graph.** That is
-  Phase 4, a separate follow-up piece of work. The Go side has since
-  published its MCP tool catalog (`backend/docs/mcp-server-tools.md`) and
-  this service's MCP client has been reconciled against it — see
-  "MCP client" below.
+- JWT verification (`src/auth/`) — matches the Go backend's claim shape and
+  HS256 signing.
+- An MCP client (`src/mcp/`) — a generic Streamable HTTP MCP transport
+  wrapper (`McpClientService`) plus a typed convenience layer
+  (`LimsMcpToolsService`) reconciled against `backend/docs/mcp-server-tools.md`.
+- Config validation (`src/config/`).
+- **`POST /chat`** (`src/chatbot/`) — a LangGraph.js `StateGraph`
+  (`src/chatbot/graph/chatbot.graph.ts`) implementing a ReAct-style
+  `agent -> tools -> agent` loop against the 8 LIMS MCP tools, guarded by
+  `JwtAuthGuard` + `RequirePermission('chatbot:view')`. See "Chat endpoint"
+  below for the request/response shape and error mapping.
 
-Because there's no chat endpoint yet, **this service can be started
-without a running MCP server** — nothing calls it at boot. Once Phase 4
-lands, exercising the chat flow for real will require a running MCP
-server (see `MCP_SERVER_URL` below).
+Since the chat endpoint now calls the MCP client for real, exercising it
+end-to-end requires a running MCP server (`MCP_SERVER_URL`) and a valid
+`ANTHROPIC_API_KEY`. The app still boots without either — nothing calls
+them until a request hits `POST /chat`.
+
+## Chat endpoint
+
+`POST /chat` (internal route; the external gateway path, e.g. `/ai/chat`,
+is a Phase 5 infra/HTTPRoute concern, not this service's routing).
+
+**Auth**: `Authorization: Bearer <access_token>` (same JWT as every other
+LIMS endpoint) + permission `chatbot:view`, enforced by `JwtAuthGuard` +
+`PermissionsGuard`/`@RequirePermission('chatbot:view')`
+(`src/chatbot/chatbot.controller.ts`). The same token is forwarded to the
+MCP server so Go enforces RBAC against the real user, per the Phase 1
+credential-forwarding contract.
+
+**Request**: `{ "question": string }`, 1–500 characters, checked in Unicode
+code points (not UTF-16 units) since questions are Thai text — see
+`src/chatbot/dto/chat-request.dto.ts`.
+
+**Response (200)**, envelope-wrapped:
+
+```json
+{
+  "success": true,
+  "data": {
+    "answer": "มี 3 sample ที่ค้าง pending เกิน 7 วัน:\n\n| รหัส | ... |",
+    "toolCalls": [
+      { "tool": "listSamplesByStatus", "args": { "status": "pending", "olderThanDays": 7 } }
+    ],
+    "elapsedMs": 6120
+  }
+}
+```
+
+`toolCalls` is the user-facing replacement for the old Go API's
+`sql_queries` (shown in a frontend accordion for stakeholder trust — see
+`docs/chatbot-acceptance-checklist.md`'s "หมายเหตุสำคัญ" #1). `rows` and
+`cache_read_tokens`/`cache_write_tokens` were dropped (see
+`src/chatbot/dto/chat-response.dto.ts` for the full rationale).
+
+**Errors**, same envelope shape, `{ success: false, error: { code, message } }`
+(`src/chatbot/chatbot-exception.filter.ts`):
+
+| HTTP | `error.code` | When |
+|---|---|---|
+| 400 | `validation_failed` | empty/over-500-char question |
+| 401 / 403 | `http_error` | missing/invalid token, missing `chatbot:view` |
+| 502 | `assistant_partial_failure` | an `McpToolError` escaped the graph (normally the `tools` node feeds these back to the LLM to self-correct instead) |
+| 503 | `assistant_unavailable` | `McpConnectionError` — MCP server unreachable. **This replaces the old Go API's overloaded 404** ("whole feature unavailable"); frontend should treat 503 here the way it used to treat 404 |
+| 500 | `internal_error` | Anthropic API error, timeout, or any other unexpected failure |
+
+See `docs/future-extensions.md` for the RAG and persistent-memory extension
+points left in the graph, and `chatbot.graph.ts`'s top-of-file comment for
+exactly where they'd be wired in.
 
 ## Local development
 
@@ -74,9 +127,23 @@ See `.env.example` for the full list with comments. Summary:
 | `JWT_ACCESS_SECRET` | yes | Must match the Go backend's `JWT_ACCESS_SECRET` exactly — same signing secret, HS256. |
 | `MCP_SERVER_URL` | yes | Base URL of the Go MCP server, e.g. `http://mcp-server.internal:8090`. |
 | `MCP_SERVICE_API_KEY` | yes | Static service-to-service credential sent as `X-Service-Api-Key` on every MCP call. |
-| `ANTHROPIC_API_KEY` | yes (reserved) | Not used until Phase 4. |
-| `CHATBOT_MODEL` | yes (has a default) | Not used until Phase 4. Defaults to `claude-haiku-4-5-20251001`. |
+| `ANTHROPIC_API_KEY` | yes | Used by `ChatAnthropic` in the chat graph's `agent` node. |
+| `CHATBOT_MODEL` | yes (has a default) | Model id for the `agent` node. Defaults to `claude-haiku-4-5-20251001`. |
 | `PORT` | yes (has a default) | Defaults to `3000`. |
+
+### Manual smoke test (once a real MCP server + Anthropic key are available)
+
+```bash
+curl -X POST http://localhost:3000/chat \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <a real access token with chatbot:view>" \
+  -d '{"question": "มี sample อะไรบ้างที่ยังค้างสถานะ pending เกิน 7 วัน?"}'
+```
+
+Try the 6 scenarios in `docs/chatbot-acceptance-checklist.md` this way, plus
+an out-of-scope question (e.g. about Equipment) and a "delete this sample"
+request to confirm the read-only/scope refusals in the system prompt
+(`src/chatbot/graph/system-prompt.ts`) hold up against a real model.
 
 Config is validated at boot with **zod** (see "Config validation" below) —
 the app refuses to start if a required variable is missing, with a
@@ -151,12 +218,38 @@ message listing exactly which ones.
     `chatbot:view`) now throw `McpToolError` (distinct from
     `McpConnectionError`, which is a transport/connectivity failure) with
     the Go handler's human-readable message, per the doc's "Error
-    handling" section. The future Phase 4 chat graph should catch
-    `McpToolError` and feed the message back to the LLM so it can
-    self-correct, and treat `McpConnectionError` as "assistant
-    unavailable".
-  - Phase 4 should build the LangGraph tool-calling node against
+    handling" section. The chat graph's `tools` node
+    (`src/chatbot/graph/chatbot.graph.ts`) catches `McpToolError` and feeds
+    the message back to the LLM as a `ToolMessage` so it can self-correct,
+    and lets `McpConnectionError` propagate out as "assistant unavailable"
+    (503, see the "Chat endpoint" section above).
+  - The LangGraph tool-calling node (`src/chatbot/graph/`) is built against
     `LimsMcpToolsService`'s typed methods, not `McpClientService` directly.
+
+### Chatbot graph (`src/chatbot/graph/`)
+
+- `chatbot.state.ts` — the `StateGraph` state (`ChatbotState`): `messages`
+  (ReAct loop), `question`, `userAccessToken`, `toolCalls` (provenance),
+  `answer`, `iterations` (loop guard), plus two commented placeholder
+  fields for future work that are not read/written anywhere yet:
+  `retrievedContext` (RAG) and `sessionId`/`threadId` (persistent memory).
+- `chatbot.tools.ts` — the 8 MCP tools as LangChain `tool()` definitions
+  (zod schemas from `src/mcp/lims-mcp.schemas.ts`) bound to the model for
+  tool-*selection*, plus `dispatchLimsTool`, the actual execution path used
+  by the graph's `tools` node.
+- `chatbot.graph.ts` — builds and compiles the `agent -> tools -> agent`
+  `StateGraph` once per process (`ChatbotGraphService`, a singleton NestJS
+  provider), capped at `MAX_AGENT_ITERATIONS` (5, matching the old Go
+  backend's manual tool-use loop cap) agent turns. The end user's JWT is
+  threaded through graph **state** (`state.userAccessToken`), not baked
+  into a per-request tool closure — see the doc comment on
+  `userAccessToken` in `chatbot.state.ts` for why.
+- `checkpointer.provider.ts` — the `MemorySaver` (in-memory only) behind a
+  `CHATBOT_CHECKPOINTER` DI token, so swapping in a persistent checkpointer
+  later is a one-file change (see `docs/future-extensions.md`).
+- `system-prompt.ts` — Thai-language, 4-domain-scoped, read-only-refusal
+  system prompt. Does **not** embed any SQL/schema text — the MCP tools'
+  own JSON schema descriptions carry that now.
 
 ### Config management (`src/config/`)
 
@@ -165,17 +258,20 @@ message listing exactly which ones.
   both the runtime validator and the source of the static `Env` type, and
   matches the "typed config struct, fail fast at boot" philosophy of the
   Go backend's `internal/config/config.go`.
-- `ANTHROPIC_API_KEY` and `CHATBOT_MODEL` are required (not optional)
-  even though nothing uses them yet in Phase 3 — this is a deliberate
-  choice for forward-compatibility, so every environment this service
-  runs in is already correctly provisioned before Phase 4 needs them.
-  `CHATBOT_MODEL` has a default (`claude-haiku-4-5-20251001`) so local dev
-  doesn't need to set it explicitly.
+- `ANTHROPIC_API_KEY` and `CHATBOT_MODEL` are required (not optional) and
+  are now load-bearing: the chat graph's `agent` node constructs a
+  `ChatAnthropic` instance from them at process start (`ChatbotGraphService`'s
+  constructor). `CHATBOT_MODEL` has a default (`claude-haiku-4-5-20251001`)
+  so local dev doesn't need to set it explicitly.
 
 ## What's explicitly NOT in this repo yet
 
-- No `/chat` or `/ai/chat` controller/endpoint.
-- No LangGraph `StateGraph`, no ReAct-style agent/tools loop.
-- No Anthropic model binding.
-- These are Phase 4 of the migration plan, to be done once this
-  scaffolding and the Go MCP server (Phase 1) are both stable.
+- No persistent conversation memory (multi-turn) — `MemorySaver` only, and
+  a fresh thread per request (single-turn, matching the old Go behavior).
+- No RAG retrieval node.
+- No integration test against a real, running MCP server (unit tests mock
+  `LimsMcpToolsService`/`ChatAnthropic` — no real Anthropic API calls
+  happen in this repo's test suite). Wiring that up against a real MCP
+  server + Anthropic key is Phase 5 (Integration & Cutover).
+- See `docs/future-extensions.md` for the RAG/persistent-memory extension
+  points and how they'd be added without a graph rewrite.

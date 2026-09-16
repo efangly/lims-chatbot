@@ -36,9 +36,10 @@ This repo currently implements **Phase 3** of the chatbot migration plan
   service that calls the MCP client in a real request path yet.
 - Config validation (`src/config/`) — works today.
 - **No `/chat` (or `/ai/chat`) endpoint, no LangGraph graph.** That is
-  Phase 4, a separate follow-up piece of work, gated on the Go side
-  publishing its MCP tool catalog (`backend/docs/mcp-server-tools.md`,
-  which does not exist yet as of this writing — see note below).
+  Phase 4, a separate follow-up piece of work. The Go side has since
+  published its MCP tool catalog (`backend/docs/mcp-server-tools.md`) and
+  this service's MCP client has been reconciled against it — see
+  "MCP client" below.
 
 Because there's no chat endpoint yet, **this service can be started
 without a running MCP server** — nothing calls it at boot. Once Phase 4
@@ -130,14 +131,32 @@ message listing exactly which ones.
   forwarded JWT can differ per call). This means an unreachable MCP server
   cannot crash the app at startup — there's currently no code path that
   calls it at startup anyway, since there's no chat endpoint yet.
-- `backend/docs/mcp-server-tools.md` (the tool catalog Phase 1 is
-  supposed to publish) **does not exist yet** as of this scaffolding. Once
-  it exists, re-check `McpClientService.callTool`'s signature and the
-  `McpTool`/`McpToolCallResult` shapes in `src/mcp/mcp-client.interface.ts`
-  against the real tool names/params/RBAC requirements documented there,
-  and adjust if anything doesn't match what was guessed here (tool
-  arguments are currently untyped `Record<string, unknown>` deliberately,
-  to avoid guessing a schema that doesn't exist yet).
+- **Reconciled against `backend/docs/mcp-server-tools.md`** (Phase 1's
+  published tool catalog). `McpClientService`/`IMcpClient` stay generic
+  (transport-only, no LIMS knowledge) — the actual typed contract lives in
+  `src/mcp/lims-mcp.types.ts` (the 8 tool names as `LimsMcpTool`, plus
+  `Sample`/`TestResult`/`InventoryItem`/`PurchaseOrder` and every tool's
+  input/output shape, kept in sync **by hand** with the Go-side doc — if
+  that file changes, update this one to match) and
+  `src/mcp/lims-mcp-tools.service.ts` (typed wrapper methods, e.g.
+  `getSampleById(...)`, on top of the generic `callTool`).
+  - The Go MCP server (`github.com/modelcontextprotocol/go-sdk`'s
+    `AddTool`) returns the typed output in `CallToolResult.structuredContent`
+    on every successful call, not just a JSON-text blob — `McpToolCallResult`
+    now has a `structuredContent` field, and `LimsMcpToolsService` reads
+    that first, falling back to parsing the first text content block as
+    JSON only if `structuredContent` is absent (defensive, for other MCP
+    servers).
+  - Tool-level failures (`isError: true` — bad input, not found, missing
+    `chatbot:view`) now throw `McpToolError` (distinct from
+    `McpConnectionError`, which is a transport/connectivity failure) with
+    the Go handler's human-readable message, per the doc's "Error
+    handling" section. The future Phase 4 chat graph should catch
+    `McpToolError` and feed the message back to the LLM so it can
+    self-correct, and treat `McpConnectionError` as "assistant
+    unavailable".
+  - Phase 4 should build the LangGraph tool-calling node against
+    `LimsMcpToolsService`'s typed methods, not `McpClientService` directly.
 
 ### Config management (`src/config/`)
 

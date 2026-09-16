@@ -41,3 +41,6 @@ lerna-debug.log*
 # temp
 tmp/
 temp/
+
+# TypeScript incremental build cache
+*.tsbuildinfo

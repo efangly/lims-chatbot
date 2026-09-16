@@ -11,6 +11,14 @@ export interface McpTool {
 
 export interface McpToolCallResult {
   content: unknown;
+  /**
+   * Typed JSON payload for the tool's `Out` value. The Go MCP server
+   * (github.com/modelcontextprotocol/go-sdk's `AddTool`) populates this on
+   * every successful call in addition to a JSON-text fallback in `content` -
+   * see docs/mcp-server-tools.md in the backend repo. Prefer this over
+   * parsing `content` whenever it is present.
+   */
+  structuredContent?: Record<string, unknown>;
   isError?: boolean;
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "lims-chatbot-service",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "NestJS + LangGraph.js microservice for the SM-LIMS AI chatbot (talks to the Go MCP server instead of Oracle).",
   "author": "",
   "private": true,

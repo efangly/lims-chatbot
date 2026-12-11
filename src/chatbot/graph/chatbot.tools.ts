@@ -22,7 +22,7 @@ import { LimsMcpToolsService } from '../../mcp/lims-mcp-tools.service';
 
 /**
  * DESIGN DECISION: these `tool()` objects exist ONLY to give
- * `ChatAnthropic.bindTools(...)` the `{ name, description, schema }` triples
+ * `ChatOpenAI.bindTools(...)` the `{ name, description, schema }` triples
  * it needs to produce the tool-use JSON schema the model sees and to parse
  * the model's tool-call arguments. Their `func` is intentionally never
  * invoked -- see `chatbot.graph.ts`'s `tools` node, which reads

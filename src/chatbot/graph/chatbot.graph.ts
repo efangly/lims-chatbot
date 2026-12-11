@@ -1,6 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ChatAnthropic } from '@langchain/anthropic';
+import { ChatOpenAI } from '@langchain/openai';
+import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import {
   AIMessage,
   BaseMessage,
@@ -32,7 +34,7 @@ import { CHATBOT_SYSTEM_PROMPT } from './system-prompt';
  * backend's manual tool-use loop, which capped at 5 turns. One "turn" here
  * is one run of the `agent` node (one LLM call); each turn may trigger zero
  * or more MCP tool calls before looping back. This exists purely to bound
- * Anthropic API spend if the model gets stuck wanting to call tools forever
+ * LLM spend if the model gets stuck wanting to call tools forever
  * -- normal single/double-tool-call questions (see
  * docs/chatbot-acceptance-checklist.md's 6 scenarios) finish in 2 turns
  * (one tool-call turn, one final-answer turn).
@@ -104,12 +106,27 @@ export class ChatbotGraphService {
     return { answer: result.answer, toolCalls: result.toolCalls };
   }
 
-  private buildGraph() {
-    const model = new ChatAnthropic({
+  private createModel(): BaseChatModel {
+    const modelName = this.configService.get<string>('CHATBOT_MODEL');
+    if (this.configService.get<string>('LLM_PROVIDER') === 'lmstudio') {
+      return new ChatOpenAI({
+        apiKey: this.configService.get<string>('LMSTUDIO_API_KEY'),
+        model: modelName,
+        temperature: 0,
+        configuration: {
+          baseURL: this.configService.get<string>('LMSTUDIO_BASE_URL'),
+        },
+      });
+    }
+    return new ChatAnthropic({
       apiKey: this.configService.get<string>('ANTHROPIC_API_KEY'),
-      model: this.configService.get<string>('CHATBOT_MODEL'),
+      model: modelName,
       temperature: 0,
-    }).bindTools(limsTools);
+    });
+  }
+
+  private buildGraph() {
+    const model = this.createModel().bindTools!(limsTools);
 
     const agentNode = async (
       state: ChatbotStateType,

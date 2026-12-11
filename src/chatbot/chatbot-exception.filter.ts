@@ -37,7 +37,7 @@ interface ErrorEnvelope {
  *    programming error let it slip through) -> 502
  *    `assistant_partial_failure`: the assistant reached a real backend, but
  *    a specific lookup failed in a way nothing could recover from.
- *  - Anything else thrown while running the graph (Anthropic API errors,
+ *  - Anything else thrown while running the graph (LLM API errors,
  *    timeouts, programming errors) -> 500 `internal_error`.
  *  - Nest's own `HttpException` (ValidationPipe's 400s, guard 401/403s,
  *    etc.) pass through with their original status, re-wrapped in the same

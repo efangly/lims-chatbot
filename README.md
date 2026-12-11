@@ -44,7 +44,7 @@ Phase 3's scaffolding:
 
 Since the chat endpoint now calls the MCP client for real, exercising it
 end-to-end requires a running MCP server (`MCP_SERVER_URL`) and a valid
-`ANTHROPIC_API_KEY`. The app still boots without either — nothing calls
+`ANTHROPIC_API_KEY` (or `LMSTUDIO_BASE_URL` with `LLM_PROVIDER=lmstudio`). The app still boots without either — nothing calls
 them until a request hits `POST /chat`.
 
 ## Chat endpoint
@@ -93,7 +93,7 @@ code points (not UTF-16 units) since questions are Thai text — see
 | 401 / 403 | `http_error` | missing/invalid token, missing `chatbot:view` |
 | 502 | `assistant_partial_failure` | an `McpToolError` escaped the graph (normally the `tools` node feeds these back to the LLM to self-correct instead) |
 | 503 | `assistant_unavailable` | `McpConnectionError` — MCP server unreachable. **This replaces the old Go API's overloaded 404** ("whole feature unavailable"); frontend should treat 503 here the way it used to treat 404 |
-| 500 | `internal_error` | Anthropic API error, timeout, or any other unexpected failure |
+| 500 | `internal_error` | LLM API error, timeout, or any other unexpected failure |
 
 See `docs/future-extensions.md` for the RAG and persistent-memory extension
 points left in the graph, and `chatbot.graph.ts`'s top-of-file comment for
@@ -127,11 +127,15 @@ See `.env.example` for the full list with comments. Summary:
 | `JWT_ACCESS_SECRET` | yes | Must match the Go backend's `JWT_ACCESS_SECRET` exactly — same signing secret, HS256. |
 | `MCP_SERVER_URL` | yes | Base URL of the Go MCP server, e.g. `http://mcp-server.internal:8090`. |
 | `MCP_SERVICE_API_KEY` | yes | Static service-to-service credential sent as `X-Service-Api-Key` on every MCP call. |
-| `ANTHROPIC_API_KEY` | yes | Used by `ChatAnthropic` in the chat graph's `agent` node. |
-| `CHATBOT_MODEL` | yes (has a default) | Model id for the `agent` node. Defaults to `claude-haiku-4-5-20251001`. |
+| `LLM_PROVIDER` | no (default `anthropic`) | `anthropic` (production) or `lmstudio` (local testing). |
+| `ANTHROPIC_API_KEY` | when `anthropic` | Claude API key. |
+| `LMSTUDIO_BASE_URL` | when `lmstudio` | OpenAI-compatible LM Studio endpoint, e.g. `http://localhost:1234/v1`. |
+| `LMSTUDIO_API_KEY` | no (default `lm-studio`) | Ignored by LM Studio; the SDK just needs a non-empty value. |
+| `CHATBOT_MODEL` | yes | e.g. `claude-haiku-4-5-20251001`, or the identifier shown in LM Studio (must support tool calling). |
+| `CORS_ORIGIN` | no | Enable CORS for local frontends (e.g. `*`). Leave empty in production. |
 | `PORT` | yes (has a default) | Defaults to `3000`. |
 
-### Manual smoke test (once a real MCP server + Anthropic key are available)
+### Manual smoke test (once a real MCP server + LM Studio server are available)
 
 ```bash
 curl -X POST http://localhost:3000/chat \
@@ -258,11 +262,11 @@ message listing exactly which ones.
   both the runtime validator and the source of the static `Env` type, and
   matches the "typed config struct, fail fast at boot" philosophy of the
   Go backend's `internal/config/config.go`.
-- `ANTHROPIC_API_KEY` and `CHATBOT_MODEL` are required (not optional) and
-  are now load-bearing: the chat graph's `agent` node constructs a
-  `ChatAnthropic` instance from them at process start (`ChatbotGraphService`'s
-  constructor). `CHATBOT_MODEL` has a default (`claude-haiku-4-5-20251001`)
-  so local dev doesn't need to set it explicitly.
+- `LLM_PROVIDER` (`anthropic` default, or `lmstudio`) picks the chat model
+  built at process start (`ChatbotGraphService.createModel`). Only the
+  selected provider's variables are required (`ANTHROPIC_API_KEY`, or
+  `LMSTUDIO_BASE_URL`); `CHATBOT_MODEL` is always required. Production uses
+  `anthropic`; `lmstudio` is for local model testing.
 
 ## What's explicitly NOT in this repo yet
 
@@ -270,8 +274,8 @@ message listing exactly which ones.
   a fresh thread per request (single-turn, matching the old Go behavior).
 - No RAG retrieval node.
 - No integration test against a real, running MCP server (unit tests mock
-  `LimsMcpToolsService`/`ChatAnthropic` — no real Anthropic API calls
+  `LimsMcpToolsService`/`ChatOpenAI` — no real LLM calls
   happen in this repo's test suite). Wiring that up against a real MCP
-  server + Anthropic key is Phase 5 (Integration & Cutover).
+  server + LM Studio server is Phase 5 (Integration & Cutover).
 - See `docs/future-extensions.md` for the RAG/persistent-memory extension
   points and how they'd be added without a graph rewrite.

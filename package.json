@@ -1,6 +1,6 @@
 {
   "name": "lims-chatbot-service",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "NestJS + LangGraph.js microservice for the SM-LIMS AI chatbot (talks to the Go MCP server instead of Oracle).",
   "author": "",
   "private": true,
@@ -20,9 +20,10 @@
     "test:e2e": "jest --config ./test/jest-e2e.json"
   },
   "dependencies": {
-    "@langchain/anthropic": "^1.5.10",
+    "@langchain/anthropic": "^1.6.9",
     "@langchain/core": "^1.2.11",
     "@langchain/langgraph": "^1.4.15",
+    "@langchain/openai": "^1.8.0",
     "@modelcontextprotocol/sdk": "^1.15.1",
     "@nestjs/common": "^11.2.5",
     "@nestjs/config": "^4.0.4",

@@ -11,35 +11,56 @@ import { z } from 'zod';
  * (validate everything once at boot, crash immediately with a clear message
  * if something required is missing).
  *
- * `ANTHROPIC_API_KEY` and `CHATBOT_MODEL` are required here too, even though
- * nothing in Phase 3 uses them yet. Rationale: they will be load-bearing as
- * soon as Phase 4 (the LangGraph chat graph) lands in this same repo, and
- * requiring them now means every environment (local/dev/staging) that runs
- * this service is provisioned correctly ahead of time instead of silently
- * booting with a broken chat feature later. `CHATBOT_MODEL` has a sane
- * default so local dev doesn't need to think about it.
+ * `LLM_PROVIDER` selects the chat model backend: `anthropic` (default, used
+ * in production) or `lmstudio` (local testing). Only the variables of the
+ * selected provider are required; the check lives in `superRefine` so a
+ * missing key fails at boot instead of on the first chat request.
  */
-export const envSchema = z.object({
-  JWT_ACCESS_SECRET: z
-    .string()
-    .min(
-      1,
-      'JWT_ACCESS_SECRET is required (shared HS256 secret with the Go backend)',
-    ),
-  MCP_SERVER_URL: z
-    .string()
-    .url(
-      'MCP_SERVER_URL must be a valid URL, e.g. http://mcp-server.internal:8090',
-    ),
-  MCP_SERVICE_API_KEY: z.string().min(1, 'MCP_SERVICE_API_KEY is required'),
-  ANTHROPIC_API_KEY: z.string().min(1, 'ANTHROPIC_API_KEY is required'),
-  CHATBOT_MODEL: z.string().min(1).default('claude-haiku-4-5-20251001'),
-  PORT: z
-    .string()
-    .default('3000')
-    .transform((val) => parseInt(val, 10))
-    .pipe(z.number().int().positive()),
-});
+export const envSchema = z
+  .object({
+    JWT_ACCESS_SECRET: z
+      .string()
+      .min(
+        1,
+        'JWT_ACCESS_SECRET is required (shared HS256 secret with the Go backend)',
+      ),
+    MCP_SERVER_URL: z
+      .string()
+      .url(
+        'MCP_SERVER_URL must be a valid URL, e.g. http://mcp-server.internal:8090',
+      ),
+    MCP_SERVICE_API_KEY: z.string().min(1, 'MCP_SERVICE_API_KEY is required'),
+    LLM_PROVIDER: z.enum(['anthropic', 'lmstudio']).default('anthropic'),
+    ANTHROPIC_API_KEY: z.string().optional(),
+    LMSTUDIO_BASE_URL: z.string().optional(),
+    LMSTUDIO_API_KEY: z.string().min(1).default('lm-studio'),
+    CHATBOT_MODEL: z.string().min(1, 'CHATBOT_MODEL is required'),
+    CORS_ORIGIN: z.string().optional(),
+    PORT: z
+      .string()
+      .default('3000')
+      .transform((val) => parseInt(val, 10))
+      .pipe(z.number().int().positive()),
+  })
+  .superRefine((env, ctx) => {
+    if (env.LLM_PROVIDER === 'anthropic' && !env.ANTHROPIC_API_KEY) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ANTHROPIC_API_KEY'],
+        message: 'ANTHROPIC_API_KEY is required when LLM_PROVIDER=anthropic',
+      });
+    }
+    if (env.LLM_PROVIDER === 'lmstudio') {
+      if (!z.string().url().safeParse(env.LMSTUDIO_BASE_URL).success) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['LMSTUDIO_BASE_URL'],
+          message:
+            'LMSTUDIO_BASE_URL must be a valid URL when LLM_PROVIDER=lmstudio, e.g. http://localhost:1234/v1',
+        });
+      }
+    }
+  });
 
 export type Env = z.infer<typeof envSchema>;
 

@@ -40,7 +40,7 @@ export const ChatbotState = Annotation.Root({
    *
    * DESIGN DECISION: threaded through graph STATE, not baked into the tool
    * definitions as a per-request closure. The compiled graph and the
-   * `ChatAnthropic.bindTools(...)` call happen ONCE, at module
+   * `ChatOpenAI.bindTools(...)` call happen ONCE, at module
    * initialization (`ChatbotGraphService`), and are reused across requests
    * for performance (no per-request model/graph rebuild). The tool
    * *definitions* (name/schema/description bound to the model, see
@@ -69,7 +69,7 @@ export const ChatbotState = Annotation.Root({
    * backend capped its manual tool-use loop at 5 turns (migration plan
    * decision #5); `MAX_AGENT_ITERATIONS` in `chatbot.graph.ts` generalizes
    * that cap so a confused model can't loop indefinitely and burn real
-   * Anthropic API tokens on every `agent -> tools -> agent` cycle.
+   * LLM tokens on every `agent -> tools -> agent` cycle.
    */
   iterations: Annotation<number>({
     reducer: (_current, update) => update,

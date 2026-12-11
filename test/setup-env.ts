@@ -4,4 +4,6 @@
 process.env.JWT_ACCESS_SECRET ??= 'e2e-test-secret';
 process.env.MCP_SERVER_URL ??= 'http://localhost:8090';
 process.env.MCP_SERVICE_API_KEY ??= 'e2e-test-service-key';
-process.env.ANTHROPIC_API_KEY ??= 'e2e-test-anthropic-key';
+process.env.LLM_PROVIDER ??= 'lmstudio';
+process.env.LMSTUDIO_BASE_URL ??= 'http://localhost:1234/v1';
+process.env.CHATBOT_MODEL ??= 'e2e-test-model';

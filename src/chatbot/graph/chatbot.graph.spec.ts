@@ -3,16 +3,23 @@ import { AIMessage } from '@langchain/core/messages';
 import { MemorySaver } from '@langchain/langgraph';
 import { LimsMcpToolsService } from '../../mcp/lims-mcp-tools.service';
 import { LimsMcpTool } from '../../mcp/lims-mcp.types';
+import { ChatAnthropic } from '@langchain/anthropic';
+import { ChatOpenAI } from '@langchain/openai';
 import { ChatbotGraphService, MAX_AGENT_ITERATIONS } from './chatbot.graph';
 
 const mockInvoke = jest.fn();
 const mockBindTools = jest.fn();
 
-// `ChatbotGraphService` builds a real `ChatAnthropic` instance at
+// `ChatbotGraphService` builds a real `ChatOpenAI` instance at
 // construction time (`buildGraph()` runs in the constructor) - mock the
-// whole package so no real Anthropic API calls happen in tests (there is no
+// whole package so no real LLM calls happen in tests (there is no
 // API key in this environment), and so we control exactly what the "model"
 // returns on each `agent` node run to exercise the ReAct loop.
+jest.mock('@langchain/openai', () => ({
+  ChatOpenAI: jest.fn().mockImplementation(() => ({
+    bindTools: mockBindTools,
+  })),
+}));
 jest.mock('@langchain/anthropic', () => ({
   ChatAnthropic: jest.fn().mockImplementation(() => ({
     bindTools: mockBindTools,
@@ -39,6 +46,21 @@ describe('ChatbotGraphService', () => {
       new MemorySaver(),
     );
   }
+
+  it.each([
+    ['anthropic', ChatAnthropic, ChatOpenAI],
+    ['lmstudio', ChatOpenAI, ChatAnthropic],
+  ])(
+    'LLM_PROVIDER=%s builds only the matching chat model',
+    (provider, used, unused) => {
+      (configService.get as jest.Mock).mockImplementation((key: string) =>
+        key === 'LLM_PROVIDER' ? provider : 'test-value',
+      );
+      buildService();
+      expect(used).toHaveBeenCalledTimes(1);
+      expect(unused).not.toHaveBeenCalled();
+    },
+  );
 
   it('runs the agent -> tools -> agent loop once and returns the final answer + tool-call provenance', async () => {
     const toolCallMessage = new AIMessage({

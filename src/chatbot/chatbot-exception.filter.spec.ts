@@ -86,7 +86,7 @@ describe('ChatbotExceptionFilter', () => {
   it('maps unknown/unexpected errors to 500 internal_error', () => {
     const { host, status, json } = buildHost();
 
-    filter.catch(new Error('anthropic api boom'), host);
+    filter.catch(new Error('llm api boom'), host);
 
     expect(status).toHaveBeenCalledWith(HttpStatus.INTERNAL_SERVER_ERROR);
     expect(sentBody(json).error.code).toBe('internal_error');

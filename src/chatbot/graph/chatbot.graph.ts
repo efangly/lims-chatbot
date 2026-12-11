@@ -121,7 +121,8 @@ export class ChatbotGraphService {
     return new ChatAnthropic({
       apiKey: this.configService.get<string>('ANTHROPIC_API_KEY'),
       model: modelName,
-      temperature: 0,
+      // No `temperature`: the Anthropic API rejects it for current models
+      // ("temperature: Extra inputs are not permitted").
     });
   }
 
